@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 class VersionService {
   static String? _version;
   static String? _minimumVersion;
+  static String? _downloadUrl;
   
   static Future<String> getVersion() async {
     if (_version != null) return _version!;
@@ -17,8 +18,8 @@ class VersionService {
     }
   }
   
-  // Ambil minimum version dari Firestore
-  static Future<String?> getMinimumVersionFromFirestore() async {
+  // Ambil minimum version dan download URL dari Firestore
+  static Future<Map<String, String?>> getVersionDataFromFirestore() async {
     try {
       final doc = await FirebaseFirestore.instance
           .collection('validate_version')
@@ -28,19 +29,36 @@ class VersionService {
       if (doc.exists) {
         final data = doc.data()!;
         _minimumVersion = data['minimum'] as String?;
+        _downloadUrl = data['downloadUrl'] as String?; // Menggunakan camelCase sesuai Firebase
         
-        // Print versionName dari Firestore untuk debugging
+        // Print data dari Firestore untuk debugging
         print('📱 Version dari Firestore: $_minimumVersion');
+        print('🔗 Download URL dari Firestore: $_downloadUrl');
         
-        return _minimumVersion;
+        return {
+          'minimum': _minimumVersion,
+          'download_url': _downloadUrl, // Key tetap snake_case untuk konsistensi internal
+        };
       } else {
         print('⚠️ Document versionName tidak ditemukan di Firestore');
-        return null;
+        return {'minimum': null, 'download_url': null};
       }
     } catch (e) {
-      print('❌ Error mengambil minimum version dari Firestore: $e');
-      return null;
+      print('❌ Error mengambil data version dari Firestore: $e');
+      return {'minimum': null, 'download_url': null};
     }
+  }
+
+  // Ambil minimum version dari Firestore (untuk backward compatibility)
+  static Future<String?> getMinimumVersionFromFirestore() async {
+    final data = await getVersionDataFromFirestore();
+    return data['minimum'];
+  }
+
+  // Ambil download URL dari Firestore
+  static Future<String?> getDownloadUrlFromFirestore() async {
+    final data = await getVersionDataFromFirestore();
+    return data['download_url'];
   }
   
   // Validasi apakah versi aplikasi memenuhi minimum requirement
@@ -57,6 +75,10 @@ class VersionService {
         print('⚠️ Tidak dapat mengambil minimum version, mengizinkan aplikasi berjalan');
         return true; // Jika tidak bisa ambil dari Firestore, izinkan aplikasi berjalan
       }
+      
+      // UNTUK TESTING: Paksa return false untuk menguji tombol download
+      // Uncomment baris berikut untuk testing:
+      // return false;
       
       // Bandingkan versi
       final isValid = _compareVersions(currentVersion, minimumVersion);
@@ -114,5 +136,6 @@ class VersionService {
   static void clearCache() {
     _version = null;
     _minimumVersion = null;
+    _downloadUrl = null;
   }
 }

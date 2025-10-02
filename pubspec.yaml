@@ -2,7 +2,7 @@ name: soft_skills_tefa
 description: "A new Flutter project."
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-version: 2.0.0+1
+version: 3.0.0+1
 
 environment:
   sdk: ^3.9.0
@@ -34,6 +34,8 @@ dependencies:
   http: ^1.1.0
   yaml: ^3.1.2
   package_info_plus: ^8.0.0
+  url_launcher: ^6.3.2
+  intl: ^0.18.1
 
 dev_dependencies:
   flutter_test:

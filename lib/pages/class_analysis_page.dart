@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/observer_data.dart';
+import '../models/student.dart';
 import '../services/ai_suggestion_service.dart';
 import 'finish_page.dart';
 
@@ -121,16 +122,6 @@ class _ClassAnalysisPageState extends State<ClassAnalysisPage> {
       final userEmail = currentUser?.email ?? 'unknown@example.com';
       final userUid = currentUser?.uid ?? 'unknown_uid';
 
-      // Prepare data for Firestore
-      final documentId = '${widget.schoolName}_${widget.classLevel}_${widget.programKeahlian}'
-          .replaceAll(' ', '_')
-          .replaceAll(RegExp(r'[^\w\s-]'), '')
-          .toLowerCase();
-      
-      final docRef = FirebaseFirestore.instance
-          .collection('assessment_reports')
-          .doc(documentId);
-      
       // Convert answers to a more Firestore-friendly format
       final answersData = <String, Map<String, String>>{};
       widget.answers.forEach((student, answers) {
@@ -143,42 +134,127 @@ class _ClassAnalysisPageState extends State<ClassAnalysisPage> {
         scoresData[student] = Map<String, double>.from(scores);
       });
       
-      // Save all data to Firestore
-      await docRef.set({
-        // User info
-        'user': {
-          'uid': userUid,
-          'email': userEmail,
-        },
-        // Basic info
-        'schoolName': widget.schoolName,
-        'classLevel': widget.classLevel,
-        'programKeahlian': widget.programKeahlian,
-        'observerName': widget.observerData.observerName,
-        'observerRole': widget.observerData.role,
-        
-        // Assessment data
-        'answers': answersData,
-        'studentScores': scoresData,
-        'studentCount': widget.studentScores.length,
-        
-        // AI suggestions
-        'aiSuggestions': classSuggestions,
-        
-        // Timestamps
-        'createdAt': DateTime.now().toIso8601String(),
-        'uploadedAt': FieldValue.serverTimestamp(),
-        'lastUpdated': FieldValue.serverTimestamp(),
-        
-        // Additional metadata
-        'dataType': 'assessment_report',
-        'version': '1.0',
-      }, SetOptions(merge: false));
+      // Buat document ID yang konsisten berdasarkan kombinasi sekolah/kelas/program (tanpa timestamp)
+      final consistentDocId = '${widget.schoolName}_${widget.classLevel}_${widget.programKeahlian}'
+          .replaceAll(' ', '_')
+          .replaceAll(RegExp(r'[^\w\s-]'), '')
+          .toLowerCase();
       
-      print('Data saved to Firestore successfully');
-      print('Document ID: $documentId');
+      final docRef = FirebaseFirestore.instance
+          .collection('assessment_reports')
+          .doc(consistentDocId);
+      
+      // Cek apakah dokumen sudah ada
+      final docSnapshot = await docRef.get();
+      
+      if (docSnapshot.exists) {
+        // Dokumen sudah ada - MERGE data existing agar tidak hilang
+        print('📝 Dokumen sudah ada, melakukan merge data existing...');
+
+        final currentData = docSnapshot.data() as Map<String, dynamic>;
+
+        // Ambil data existing
+        final existingAnswersDynamic = Map<String, dynamic>.from(currentData['answers'] ?? {});
+        final existingScoresDynamic = Map<String, dynamic>.from(currentData['studentScores'] ?? {});
+        final existingAi = List<String>.from(currentData['aiSuggestions'] ?? []);
+
+        // Merge answers: pertahankan siswa lama, override jika ada siswa yang sama
+        final mergedAnswers = <String, Map<String, String>>{};
+        existingAnswersDynamic.forEach((student, ans) {
+          mergedAnswers[student] = Map<String, String>.from(Map<String, dynamic>.from(ans));
+        });
+        answersData.forEach((student, newAns) {
+          final previous = mergedAnswers[student] ?? <String, String>{};
+          mergedAnswers[student] = {
+            ...previous,
+            ...newAns,
+          };
+        });
+
+        // Merge studentScores: pertahankan skor lama, override jika ada yang sama
+        final mergedScores = <String, Map<String, double>>{};
+        existingScoresDynamic.forEach((student, sc) {
+          final mapDyn = Map<String, dynamic>.from(sc);
+          mergedScores[student] = mapDyn.map((k, v) => MapEntry(k, (v as num).toDouble()));
+        });
+        scoresData.forEach((student, newSc) {
+          final previous = mergedScores[student] ?? <String, double>{};
+          mergedScores[student] = {
+            ...previous,
+            ...newSc,
+          };
+        });
+
+        // Merge AI suggestions (unique)
+        final mergedAi = <String>{...existingAi, ...classSuggestions}.toList();
+
+        // Hitung total siswa unik
+        final mergedStudentCount = {
+          ...mergedAnswers.keys,
+          ...mergedScores.keys,
+        }.length;
+
+        await docRef.update({
+          'aiSuggestions': mergedAi,
+          'answers': mergedAnswers,
+          'studentScores': mergedScores,
+          'observerName': widget.observerData.observerName,
+          'observerRole': widget.observerData.role,
+          'mitraIndustri': widget.observerData.mitraName,
+          'studentCount': mergedStudentCount,
+          'user': {
+            'uid': userUid,
+            'email': userEmail,
+          },
+          'lastUpdated': FieldValue.serverTimestamp(),
+        });
+        print('✅ Data existing berhasil di-merge dan diupdate');
+
+      } else {
+        // Dokumen belum ada - buat dokumen baru
+        print('📄 Membuat dokumen baru...');
+        
+        final assessmentData = {
+          // AI Suggestions
+          'aiSuggestions': classSuggestions,
+          
+          // Answers dan Student Scores
+          'answers': answersData,
+          'studentScores': scoresData,
+          
+          // Basic info
+          'classLevel': widget.classLevel,
+          'programKeahlian': widget.programKeahlian,
+          'schoolName': widget.schoolName,
+          'observerName': widget.observerData.observerName,
+          'observerRole': widget.observerData.role,
+          'mitraIndustri': widget.observerData.mitraName,
+          'studentCount': widget.studentScores.length,
+          
+          // User info
+          'user': {
+            'uid': userUid,
+            'email': userEmail,
+          },
+          
+          // Timestamps
+          'createdAt': DateTime.now().toIso8601String(),
+          'uploadedAt': FieldValue.serverTimestamp(),
+          'lastUpdated': FieldValue.serverTimestamp(),
+          
+          // Metadata
+          'dataType': 'assessment_report',
+          'version': '1.0',
+        };
+        
+        await docRef.set(assessmentData);
+        print('✅ Dokumen baru berhasil dibuat');
+      }
+      
+      print('Document ID: $consistentDocId');
       print('Student count: ${widget.studentScores.length}');
       print('AI suggestions count: ${classSuggestions.length}');
+      print('✅ Upload completed successfully, ready for navigation');
       
       // Show success message
       // if (mounted) {
@@ -200,6 +276,8 @@ class _ClassAnalysisPageState extends State<ClassAnalysisPage> {
           ),
         );
       }
+      // Re-throw error untuk mencegah navigasi jika ada error
+      rethrow;
     } finally {
       setState(() {
         isUploading = false;
@@ -385,25 +463,36 @@ class _ClassAnalysisPageState extends State<ClassAnalysisPage> {
                 Expanded(
                   child: ElevatedButton(
                     onPressed: isUploading ? null : () async {
-                      // Upload Excel to Firestore first
-                      await _uploadExcelToFirestore();
-                      
-                      // Then navigate to FinishPage
-                      if (mounted) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => FinishPage(
-                              studentScores: _convertToStudentScores(),
-                              answers: widget.answers,
-                              aspects: const ['Komunikasi', 'Kerja Sama', 'Tanggung Jawab', 'Fleksibilitas', 'Problem Solving', 'Kepemimpinan'],
-                              schoolName: widget.schoolName,
-                              className: widget.classLevel,
-                              programName: widget.programKeahlian,
-                              observerName: widget.observerData.observerName,
+                      try {
+                        // Upload Excel to Firestore first
+                        await _uploadExcelToFirestore();
+                        
+                        // Navigate to FinishPage after successful upload
+                        if (mounted) {
+                          print('🚀 Starting navigation to finish page...');
+                          
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => FinishPage(
+                                studentScores: _convertToStudentScores(),
+                                answers: widget.answers,
+                                aspects: const ['Komunikasi', 'Kerja Sama', 'Tanggung Jawab', 'Fleksibilitas', 'Problem Solving', 'Kepemimpinan'],
+                                schoolName: widget.schoolName,
+                                className: widget.classLevel,
+                                programName: widget.programKeahlian,
+                                observerName: widget.observerData.observerName,
+                              ),
                             ),
-                          ),
-                        );
+                          );
+                          print('✅ Navigation to finish page completed');
+                        } else {
+                          print('❌ Widget not mounted, navigation cancelled');
+                        }
+                      } catch (e) {
+                        // Error sudah ditangani di _uploadExcelToFirestore
+                        // Tidak perlu navigasi jika ada error
+                        print('Navigation cancelled due to upload error: $e');
                       }
                     },
                     style: ElevatedButton.styleFrom(

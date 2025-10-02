@@ -1,13 +1,6 @@
 // lib/pages/finish_page.dart
 import 'package:flutter/material.dart';
-import 'package:excel/excel.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
-import 'package:path_provider/path_provider.dart';
-import 'package:open_file/open_file.dart';
-import 'package:share_plus/share_plus.dart';
-import 'dart:io';
-import 'pdf_options_page.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 // Model sederhana untuk siswa dan nilai
 class StudentScore {
@@ -38,274 +31,6 @@ class FinishPage extends StatelessWidget {
   }) : super(key: key);
 
 
-  // Method untuk generate Excel dengan data mentah assessment
-  Future<void> _generateExcel() async {
-    try {
-      // Buat Excel workbook baru
-      var excel = Excel.createExcel();
-      excel.delete('Sheet1'); // Hapus sheet default
-      var sheet = excel['Data Assessment']; // Buat sheet dengan nama yang lebih baik
-      
-      // Informasi header
-      sheet.cell(CellIndex.indexByString('A1')).value = TextCellValue('DATA ASSESSMENT SOFT SKILLS');
-      sheet.cell(CellIndex.indexByString('A2')).value = TextCellValue('Tanggal: ${DateTime.now().toString().split(' ')[0]}');
-      sheet.cell(CellIndex.indexByString('A3')).value = TextCellValue('Sekolah: ${schoolName ?? '-'}');
-      sheet.cell(CellIndex.indexByString('A4')).value = TextCellValue('Kelas: ${className ?? '-'}');
-      sheet.cell(CellIndex.indexByString('A5')).value = TextCellValue('Program Keahlian: ${programName ?? '-'}');
-      sheet.cell(CellIndex.indexByString('A6')).value = TextCellValue('Observer: ${observerName ?? '-'}');
-      
-      // Header tabel - Alur Pembelajaran, Butir Observasi, dan kolom untuk setiap siswa
-      sheet.cell(CellIndex.indexByString('A8')).value = TextCellValue('Alur Pembelajaran');
-      sheet.cell(CellIndex.indexByString('B8')).value = TextCellValue('Butir Observasi');
-      
-      // Buat kolom untuk setiap siswa
-      final students = answers.keys.toList();
-      for (int i = 0; i < students.length; i++) {
-        final column = String.fromCharCode(67 + i); // C, D, E, etc.
-        sheet.cell(CellIndex.indexByString('${column}8')).value = TextCellValue(students[i]);
-      }
-      
-      // Ambil semua butir observasi dari data answers
-      final allObservations = <String>[];
-      if (answers.isNotEmpty) {
-        final firstStudent = students.first;
-        final firstStudentAnswers = answers[firstStudent]!;
-        allObservations.addAll(firstStudentAnswers.keys);
-      }
-      
-      // Data butir observasi dan jawaban
-      for (int i = 0; i < allObservations.length; i++) {
-        final observation = allObservations[i];
-        final row = i + 9; // Mulai dari baris 9
-        
-        // Parse alur pembelajaran dan butir observasi dari key
-        final parts = observation.split('|');
-        final alurPembelajaran = parts.length > 0 ? parts[0] : '';
-        final butirObservasi = parts.length > 1 ? parts[1] : observation;
-        
-        sheet.cell(CellIndex.indexByString('A$row')).value = TextCellValue(alurPembelajaran);
-        sheet.cell(CellIndex.indexByString('B$row')).value = TextCellValue(butirObservasi);
-        
-        // Jawaban setiap siswa untuk butir observasi ini
-        for (int j = 0; j < students.length; j++) {
-          final student = students[j];
-          final column = String.fromCharCode(67 + j); // C, D, E, etc.
-          final answer = answers[student]![observation] ?? '-';
-          sheet.cell(CellIndex.indexByString('$column$row')).value = TextCellValue(answer);
-        }
-      }
-      
-      // Simpan file
-      final output = await getApplicationDocumentsDirectory();
-      final schoolNameClean = (schoolName ?? 'Sekolah').replaceAll(' ', '_').replaceAll(RegExp(r'[^\w\s-]'), '');
-      final fileName = '${schoolNameClean}_${DateTime.now().millisecondsSinceEpoch}.xlsx';
-      final file = File('${output.path}/$fileName');
-      
-      // Encode dan simpan
-      final bytes = excel.encode();
-      if (bytes != null && bytes.isNotEmpty) {
-        await file.writeAsBytes(bytes);
-        
-        // Buka file setelah disimpan
-        final result = await OpenFile.open(file.path);
-        if (result.type != ResultType.done) {
-          print('Error opening Excel file: ${result.message}');
-        }
-      } else {
-        print('Error: Failed to encode Excel file');
-      }
-    } catch (e) {
-      print('Error generating Excel: $e');
-    }
-  }
-
-  // Method untuk share PDF
-  Future<void> _sharePDF() async {
-    try {
-      final pdf = pw.Document();
-      
-      pdf.addPage(
-        pw.Page(
-          pageFormat: PdfPageFormat.a4,
-          build: (pw.Context context) {
-            return pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text(
-                  'RINGKASAN PENILAIAN SOFT SKILLS',
-                  style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
-                ),
-                pw.SizedBox(height: 20),
-                pw.Text(
-                  'Tanggal: ${DateTime.now().toString().split(' ')[0]}',
-                  style: pw.TextStyle(fontSize: 12),
-                ),
-                pw.SizedBox(height: 10),
-                pw.Text(
-                  'Sekolah: ${schoolName ?? '-'}',
-                  style: pw.TextStyle(fontSize: 12),
-                ),
-                pw.SizedBox(height: 5),
-                pw.Text(
-                  'Kelas: ${className ?? '-'}',
-                  style: pw.TextStyle(fontSize: 12),
-                ),
-                pw.SizedBox(height: 5),
-                pw.Text(
-                  'Program Keahlian: ${programName ?? '-'}',
-                  style: pw.TextStyle(fontSize: 12),
-                ),
-                pw.SizedBox(height: 5),
-                pw.Text(
-                  'Observer: ${observerName ?? '-'}',
-                  style: pw.TextStyle(fontSize: 12),
-                ),
-                pw.SizedBox(height: 20),
-                pw.Table(
-                  border: pw.TableBorder.all(),
-                  children: [
-                    // Header
-                    pw.TableRow(
-                      decoration: const pw.BoxDecoration(color: PdfColors.grey300),
-                      children: [
-                        pw.Padding(
-                          padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text('Nama Siswa', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-                        ),
-                        ...aspects.map((aspect) => pw.Padding(
-                          padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text(aspect, style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-                        )).toList(),
-                      ],
-                    ),
-                    // Data rows
-                    ...studentScores.map((student) => pw.TableRow(
-                      children: [
-                        pw.Padding(
-                          padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text(student.name),
-                        ),
-                        ...aspects.map((aspect) => pw.Padding(
-                          padding: const pw.EdgeInsets.all(8),
-                          child: pw.Text(student.scores[aspect] ?? '-'),
-                        )).toList(),
-                      ],
-                    )).toList(),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
-      );
-
-      final output = await getTemporaryDirectory();
-      final schoolNameClean = (schoolName ?? 'Sekolah').replaceAll(' ', '_').replaceAll(RegExp(r'[^\w\s-]'), '');
-      final fileName = '${schoolNameClean}_${DateTime.now().millisecondsSinceEpoch}.pdf';
-      final file = File('${output.path}/$fileName');
-      await file.writeAsBytes(await pdf.save());
-      
-      // Share file
-      await Share.shareXFiles([XFile(file.path)], text: 'Ringkasan Penilaian Soft Skills');
-    } catch (e) {
-      print('Error sharing PDF: $e');
-    }
-  }
-
-  // Method untuk share Excel dengan data mentah assessment
-  Future<void> _shareExcel() async {
-    try {
-      var excel = Excel.createExcel();
-      Sheet sheetObject = excel['Sheet1'];
-      
-      // Informasi sekolah di baris pertama
-      sheetObject.cell(CellIndex.indexByString('A1')).value = TextCellValue('DATA ASSESSMENT SOFT SKILLS');
-      sheetObject.cell(CellIndex.indexByString('A2')).value = TextCellValue('Tanggal: ${DateTime.now().toString().split(' ')[0]}');
-      sheetObject.cell(CellIndex.indexByString('A3')).value = TextCellValue('Sekolah: ${schoolName ?? '-'}');
-      sheetObject.cell(CellIndex.indexByString('A4')).value = TextCellValue('Kelas: ${className ?? '-'}');
-      sheetObject.cell(CellIndex.indexByString('A5')).value = TextCellValue('Program Keahlian: ${programName ?? '-'}');
-      sheetObject.cell(CellIndex.indexByString('A6')).value = TextCellValue('Observer: ${observerName ?? '-'}');
-      
-      // Header tabel - Alur Pembelajaran, Butir Observasi, dan kolom untuk setiap siswa
-      sheetObject.cell(CellIndex.indexByString('A8')).value = TextCellValue('Alur Pembelajaran');
-      sheetObject.cell(CellIndex.indexByString('B8')).value = TextCellValue('Butir Observasi');
-      
-      // Buat kolom untuk setiap siswa
-      final students = answers.keys.toList();
-      for (int i = 0; i < students.length; i++) {
-        final column = String.fromCharCode(67 + i); // C, D, E, etc.
-        sheetObject.cell(CellIndex.indexByString('${column}8')).value = TextCellValue(students[i]);
-      }
-      
-      // Ambil semua butir observasi dari data answers
-      final allObservations = <String>[];
-      if (answers.isNotEmpty) {
-        final firstStudent = students.first;
-        final firstStudentAnswers = answers[firstStudent]!;
-        allObservations.addAll(firstStudentAnswers.keys);
-      }
-      
-      // Data butir observasi dan jawaban
-      for (int i = 0; i < allObservations.length; i++) {
-        final observation = allObservations[i];
-        final row = i + 9; // Mulai dari baris 9
-        
-        // Parse alur pembelajaran dan butir observasi dari key
-        final parts = observation.split('|');
-        final alurPembelajaran = parts.length > 0 ? parts[0] : '';
-        final butirObservasi = parts.length > 1 ? parts[1] : observation;
-        
-        sheetObject.cell(CellIndex.indexByString('A$row')).value = TextCellValue(alurPembelajaran);
-        sheetObject.cell(CellIndex.indexByString('B$row')).value = TextCellValue(butirObservasi);
-        
-        // Jawaban setiap siswa untuk butir observasi ini
-        for (int j = 0; j < students.length; j++) {
-          final student = students[j];
-          final column = String.fromCharCode(67 + j); // C, D, E, etc.
-          final answer = answers[student]![observation] ?? '-';
-          sheetObject.cell(CellIndex.indexByString('$column$row')).value = TextCellValue(answer);
-        }
-      }
-      
-      final output = await getTemporaryDirectory();
-      final schoolNameClean = (schoolName ?? 'Sekolah').replaceAll(' ', '_').replaceAll(RegExp(r'[^\w\s-]'), '');
-      final fileName = '${schoolNameClean}_${DateTime.now().millisecondsSinceEpoch}.xlsx';
-      final file = File('${output.path}/$fileName');
-      
-      // Encode dan simpan file
-      final bytes = excel.encode();
-      if (bytes != null) {
-        await file.writeAsBytes(bytes);
-        
-        // Share file
-        await Share.shareXFiles([XFile(file.path)], text: 'Data Assessment Soft Skills');
-      } else {
-        print('Error: Failed to encode Excel file for sharing');
-      }
-    } catch (e) {
-      print('Error sharing Excel: $e');
-    }
-  }
-
-
-
-  // Method untuk navigasi ke halaman pilihan PDF
-  void _navigateToPDFOptions(BuildContext context) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => PDFOptionsPage(
-          studentScores: studentScores,
-          answers: answers,
-          aspects: aspects,
-          schoolName: schoolName,
-          className: className,
-          programName: programName,
-          observerName: observerName,
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -352,103 +77,138 @@ class FinishPage extends StatelessWidget {
                   }).toList(),
                 ),
               ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 32),
             
-            // Tombol Simpan
-            Text(
-              'Simpan Hasil:',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            
-            // PDF Options
-            Card(
-              elevation: 2,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Simpan File:',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: () => _navigateToPDFOptions(context),
-                            icon: Icon(Icons.picture_as_pdf, color: Colors.blue, size: 18),
-                            label: Text('Pilih Format PDF', style: TextStyle(fontSize: 12)),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.blue.shade50,
-                              foregroundColor: Colors.blue.shade700,
-                              padding: EdgeInsets.symmetric(vertical: 8),
-                            ),
-                          ),
+            // Modern Dashboard Button
+            Container(
+              width: double.infinity,
+              height: 60,
+              child: ElevatedButton.icon(
+                onPressed: () async {
+                  final String urlString = 'https://client-panel-react.vercel.app/';
+                  final Uri url = Uri.parse(urlString);
+                  
+                  try {
+                    print('🔗 Mencoba membuka URL: $urlString');
+                    
+                    // Coba berbagai mode launch sebagai fallback
+                    bool launched = false;
+                    
+                    // Mode 1: External Application (browser default)
+                    try {
+                      launched = await launchUrl(url, mode: LaunchMode.externalApplication);
+                      print('✅ Berhasil launch dengan mode externalApplication: $launched');
+                    } catch (e) {
+                      print('❌ Mode externalApplication gagal: $e');
+                    }
+                    
+                    // Mode 2: Platform Default jika mode 1 gagal
+                    if (!launched) {
+                      try {
+                        launched = await launchUrl(url, mode: LaunchMode.platformDefault);
+                        print('✅ Berhasil launch dengan mode platformDefault: $launched');
+                      } catch (e) {
+                        print('❌ Mode platformDefault gagal: $e');
+                      }
+                    }
+                    
+                    // Mode 3: In App Web View jika mode 1 & 2 gagal
+                    if (!launched) {
+                      try {
+                        launched = await launchUrl(url, mode: LaunchMode.inAppWebView);
+                        print('✅ Berhasil launch dengan mode inAppWebView: $launched');
+                      } catch (e) {
+                        print('❌ Mode inAppWebView gagal: $e');
+                      }
+                    }
+                    
+                    // Jika semua mode gagal
+                    if (!launched) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Tidak dapat membuka dashboard: $urlString\nSilakan buka link secara manual di browser'),
+                          backgroundColor: Colors.orange.shade600,
+                          duration: const Duration(seconds: 5),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: _generateExcel,
-                            icon: Icon(Icons.table_chart, color: Colors.green, size: 18),
-                            label: Text('Excel Data', style: TextStyle(fontSize: 12)),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.green.shade50,
-                              foregroundColor: Colors.green.shade700,
-                              padding: EdgeInsets.symmetric(vertical: 8),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                      );
+                    } else {
+                      print('✅ Dashboard berhasil dibuka di browser');
+                    }
+                    
+                  } catch (e) {
+                    print('❌ Error membuka URL: $e');
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Error membuka dashboard: $e'),
+                        backgroundColor: Colors.red.shade600,
+                      ),
+                    );
+                  }
+                },
+                icon: Icon(Icons.dashboard, size: 24),
+                label: Text(
+                  'Lihat Hasil Input',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.blue.shade600,
+                  foregroundColor: Colors.white,
+                  elevation: 8,
+                  shadowColor: Colors.blue.shade200,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
               ),
             ),
             
             const SizedBox(height: 16),
             
-            // Tombol Share
-            Text(
-              'Bagikan Hasil:',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                ElevatedButton.icon(
-                  onPressed: _sharePDF,
-                  icon: Icon(Icons.share, color: Colors.blue),
-                  label: Text('Share PDF'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue.shade50,
-                    foregroundColor: Colors.blue.shade700,
+            // Tombol Riwayat Assessment
+            Container(
+              width: double.infinity,
+              height: 50,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pushNamed(
+                    context,
+                    '/assessment-history',
+                    arguments: {
+                      'schoolName': schoolName ?? 'Unknown School',
+                      'classLevel': className ?? 'Unknown Class',
+                      'programKeahlian': programName ?? 'Unknown Program',
+                    },
+                  );
+                },
+                icon: Icon(Icons.history, size: 20),
+                label: Text(
+                  'Lihat Riwayat Assessment',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.blue.shade700,
+                  side: BorderSide(color: Colors.blue.shade300, width: 2),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                ElevatedButton.icon(
-                  onPressed: _shareExcel,
-                  icon: Icon(Icons.share, color: Colors.orange),
-                  label: Text('Share Data Assessment'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.orange.shade50,
-                    foregroundColor: Colors.orange.shade700,
-                  ),
-                ),
-              ],
+              ),
             ),
             
             const SizedBox(height: 16),
             
             // Tombol Navigasi
-            ElevatedButton(
+            TextButton(
               onPressed: () {
-                // Alternatif keluar/login ulang
                 Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
               },
-              child: const Text('Keluar / Login Ulang'),
+              child: Text(
+                'Keluar / Login Ulang',
+                style: TextStyle(
+                  color: Colors.grey.shade600,
+                  fontSize: 16,
+                ),
+              ),
             ),
           ],
         ),

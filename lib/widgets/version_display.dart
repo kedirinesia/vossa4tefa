@@ -40,3 +40,4 @@ class VersionDisplay extends StatelessWidget {
     );
   }
 }
+

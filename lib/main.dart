@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'firebase_options.dart';
 import 'pages/auth_wrapper.dart';
 import 'pages/cover_page.dart';
@@ -13,6 +14,7 @@ import 'pages/student_form_page.dart';
 import 'pages/assessment_page.dart';
 import 'pages/result_page.dart';
 import 'pages/student_detail_page.dart';
+import 'pages/assessment_history_page.dart';
 import 'services/version_service.dart';
  
 import 'models/observer_data.dart';
@@ -101,6 +103,15 @@ class SoftSkillsApp extends StatelessWidget {
                 studentScores: args['studentScores'] as Map<String, double>,
               ),
             );
+          case '/assessment-history':
+            final args = settings.arguments as Map<String, dynamic>;
+            return MaterialPageRoute(
+              builder: (context) => AssessmentHistoryPage(
+                schoolName: args['schoolName'] as String,
+                classLevel: args['classLevel'] as String,
+                programKeahlian: args['programKeahlian'] as String,
+              ),
+            );
           default:
             return MaterialPageRoute(
               builder: (context) => const CoverPage(),
@@ -123,6 +134,7 @@ class _VersionValidationWrapperState extends State<VersionValidationWrapper> {
   bool _isValidating = true;
   bool _isVersionValid = false;
   String _errorMessage = '';
+  String? _downloadUrl;
 
   @override
   void initState() {
@@ -132,21 +144,122 @@ class _VersionValidationWrapperState extends State<VersionValidationWrapper> {
 
   Future<void> _validateVersion() async {
     try {
+      // Ambil data versi dan URL sekaligus untuk efisiensi
+      final versionData = await VersionService.getVersionDataFromFirestore();
       final isValid = await VersionService.validateVersion();
+      
+      final downloadUrl = versionData['download_url'];
       
       setState(() {
         _isValidating = false;
         _isVersionValid = isValid;
+        _downloadUrl = downloadUrl;
         if (!isValid) {
           _errorMessage = 'Versi aplikasi Anda terlalu lama. Silakan update aplikasi ke versi terbaru.';
         }
       });
     } catch (e) {
+      print('❌ DEBUG - Error in validation: $e');
       setState(() {
         _isValidating = false;
         _isVersionValid = false;
         _errorMessage = 'Terjadi kesalahan saat memvalidasi versi: $e';
       });
+    }
+  }
+
+  Future<void> _launchDownloadUrl() async {
+    if (_downloadUrl != null && _downloadUrl!.isNotEmpty) {
+      try {
+        final Uri url = Uri.parse(_downloadUrl!);
+        print('🔗 Mencoba membuka URL: $_downloadUrl');
+        
+        // Khusus untuk MediaFire, coba buka dengan browser
+        if (_downloadUrl!.contains('mediafire.com')) {
+          print('🔗 Detected MediaFire URL, using browser mode');
+        }
+        
+        // Coba berbagai mode launch
+        bool launched = false;
+        
+        // Mode 1: External Application
+        try {
+          launched = await launchUrl(url, mode: LaunchMode.externalApplication);
+          print('✅ Berhasil launch dengan mode externalApplication: $launched');
+        } catch (e) {
+          print('❌ Mode externalApplication gagal: $e');
+        }
+        
+        // Mode 2: Platform Default jika mode 1 gagal
+        if (!launched) {
+          try {
+            launched = await launchUrl(url, mode: LaunchMode.platformDefault);
+            print('✅ Berhasil launch dengan mode platformDefault: $launched');
+          } catch (e) {
+            print('❌ Mode platformDefault gagal: $e');
+          }
+        }
+        
+        // Mode 3: In App Web View jika mode 1 & 2 gagal
+        if (!launched) {
+          try {
+            launched = await launchUrl(url, mode: LaunchMode.inAppWebView);
+            print('✅ Berhasil launch dengan mode inAppWebView: $launched');
+          } catch (e) {
+            print('❌ Mode inAppWebView gagal: $e');
+          }
+        }
+        
+        // Jika semua mode gagal
+        if (!launched) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Tidak dapat membuka link: $_downloadUrl\nSilakan salin link dan buka di browser'),
+                backgroundColor: Colors.orange,
+                duration: const Duration(seconds: 5),
+                action: SnackBarAction(
+                  label: 'Salin Link',
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: _downloadUrl!));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Link disalin ke clipboard'),
+                          backgroundColor: Colors.green,
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ),
+            );
+          }
+        } else {
+          print('✅ URL berhasil dibuka');
+        }
+        
+      } catch (e) {
+        print('❌ Error parsing URL: $e');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('URL tidak valid: $_downloadUrl'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Link download tidak tersedia'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
     }
   }
 
@@ -200,6 +313,20 @@ class _VersionValidationWrapperState extends State<VersionValidationWrapper> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 32),
+                // Tombol Download (jika URL tersedia dari Firebase)
+                if (_downloadUrl != null && _downloadUrl!.isNotEmpty)
+                  ElevatedButton.icon(
+                    onPressed: _launchDownloadUrl,
+                    icon: const Icon(Icons.download),
+                    label: const Text('Download Versi Terbaru'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                    ),
+                  ),
+                if (_downloadUrl != null && _downloadUrl!.isNotEmpty)
+                  const SizedBox(height: 16),
                 ElevatedButton(
                   onPressed: () {
                     setState(() {
